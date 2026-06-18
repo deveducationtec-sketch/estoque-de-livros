@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Controle de Estoque e Entrega de Livros Didáticos</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          paper: '#EFF1EB',
+          surface: '#FFFFFF',
+          ink: '#1F2A24',
+          primary: '#1B4D3E',
+          primarydark: '#123329',
+          gold: '#B8902A',
+          danger: '#A3342A',
+          line: '#D8DCD2',
+        },
+        fontFamily: {
+          display: ['Fraunces', 'serif'],
+          sans: ['Inter', 'sans-serif'],
+          mono: ['IBM Plex Mono', 'monospace'],
+        },
+      },
+    },
+  };
+</script>
+
+<style>
+  body { font-family: 'Inter', sans-serif; background-color: #EFF1EB; color: #1F2A24; }
+  .font-display { font-family: 'Fraunces', serif; }
+  .font-mono { font-family: 'IBM Plex Mono', monospace; }
+  
+  /* Otimização cirúrgica para forçar o recibo a caber em 1 única folha A4 */
+  @media print {
+    @page {
+      size: A4;
+      margin: 0.8cm 1.2cm; /* Reduz as margens para ganhar espaço vertical */
+    }
+    body { 
+      background: white !important; 
+      color: black !important; 
+    }
+    .no-print { display: none !important; }
+    .print-only { display: block !important; }
+    .modal-open { position: static !important; }
+    
+    /* Enxuga o tamanho do texto do recibo */
+    #protocolo-print-content {
+      font-size: 11px !important; 
+      line-height: 1.3 !important;
+      padding: 0 !important;
+    }
+    
+    /* Encolhe o espaço vazio entre a via de cima e a de baixo */
+    .space-y-8 > * + * {
+      margin-top: 1.2rem !important; 
+    }
+    
+    /* Compacta o tamanho da assinatura na impressão para não empurrar o rodapé */
+    #protocolo-print-content img {
+      height: 42px !important; 
+    }
+  }
+</style>
+</head>
+<body class="min-h-screen flex flex-col antialiased">
+
+  <header class="no-print bg-primary text-paper border-b border-primarydark shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <span class="text-2xl">📚</span>
+        <div>
+          <span class="text-xs uppercase tracking-wider font-semibold opacity-75 block">Secretaria Escolar</span>
+          <h1 class="font-display font-bold text-lg leading-tight text-surface">Controle de Estoque e Entrega de Livros Didáticos</h1>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2 text-xs font-mono bg-primarydark/40 px-3 py-1.5 rounded border border-line/10">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span>API Supabase Ativa</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="error-banner" class="no-print hidden bg-danger text-surface px-4 py-3 shadow-md text-sm font-medium flex items-center justify-between">
+    <div class="flex items-center space-x-2 max-w-7xl mx-auto w-full">
+      <span>⚠️</span>
+      <p id="error-message" class="truncate"></p>
+    </div>
+  </div>
+
+  <main class="no-print flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row gap-8">
+    
+    <nav class="w-full md:w-64 flex-shrink-0 flex flex-row md:flex-col gap-1 border-b md:border-b-0 md:border-r border-line pb-4 md:pb-0 md:pr-4 overflow-x-auto whitespace-nowrap">
+      <button onclick="showTab('entrega')" id="btn-tab-entrega" class="tab-btn flex items-center space-x-3 px-4 py-3 rounded-lg text-sm font-medium transition w-full text-left bg-primary text-surface shadow-sm font-semibold">
+        <span>📦</span> <span>Registrar Entrega</span>
+      </button>
+      <button onclick="showTab('livros')" id="btn-tab-livros" class="tab-btn flex items-center space-x-3 px-4 py-3 rounded-lg text-sm font-medium transition w-full text-left text-ink hover:bg-line/40">
+        <span>📖</span> <span>Estoque de Livros</span>
+      </button>
+      <button onclick="showTab('alunos')" id="btn-tab-alunos" class="tab-btn flex items-center space-x-3 px-4 py-3 rounded-lg text-sm font-medium transition w-full text-left text-ink hover:bg-line/40">
+        <span>🎓</span> <span>Cadastro de Alunos</span>
+      </button>
+      <button onclick="showTab('historico')" id="btn-tab-historico" class="tab-btn flex items-center space-x-3 px-4 py-3 rounded-lg text-sm font-medium transition w-full text-left text-ink hover:bg-line/40">
+        <span>📜</span> <span>Histórico Geral</span>
+      </button>
+    </nav>
+
+    <section class="flex-1 min-w-0">
+      
+      <div id="tab-entrega" class="tab-content space-y-6">
+        <div class="border-b border-line pb-4">
+          <h2 class="font-display font-bold text-2xl text-primary">Nova Entrega de Material</h2>
+          <p class="text-sm text-ink/70">Selecione o aluno, adicione os materiais didáticos e colete a assinatura.</p>
+        </div>
+
+        <form id="form-entrega" class="bg-surface border border-line rounded-xl p-6 shadow-sm space-y-6">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <label class="block text-xs font-bold uppercase tracking-wider text-ink/80 mb-2">Aluno Beneficiário *</label>
+              <select id="entrega-aluno" class="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" required>
+                <option value="">-- Escolha ou digite o nome --</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold uppercase tracking-wider text-ink/80 mb-2">Responsável pela Entrega *</label>
+              <input type="text" id="entrega-responsavel" placeholder="Seu nome ou matrícula funcional" class="w-full bg-paper border border-line rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary" required />
+            </div>
+          </div>
+
+          <div class="border border-line rounded-lg p-4 bg-paper/50 space-y-4">
+            <span class="block text-xs font-bold uppercase tracking-wider text-ink/80">Cesta de Livros Didáticos</span>
+            <div class="flex gap-3">
+              <select id="entrega-livro-select" class="flex-1 bg-surface border border-line rounded-lg px-3 py-2 text-sm focus:outline-none">
+                <option value="">-- Selecione um livro para adicionar --</option>
+              </select>
+              <button type="button" onclick="adicionarLivroNaCesta()" class="bg-primary text-surface text-sm font-medium px-4 py-2 rounded-lg hover:bg-primarydark transition">
+                Adicionar
+              </button>
+            </div>
+
+            <div class="bg-surface border border-line rounded-lg overflow-hidden">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="bg-paper border-b border-line text-xs font-bold uppercase text-ink/60">
+                    <th class="p-3">Título / Série</th>
+                    <th class="p-3 w-24 text-center">Quantidade</th>
+                    <th class="p-3 w-16 text-center">Remover</th>
+                  </tr>
+                </thead>
+                <tbody id="cesta-itens-body">
+                  <tr>
+                    <td colspan="3" class="p-4 text-center text-ink/40 text-xs italic">Nenhum livro adicionado à cesta ainda.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-ink/80 mb-2">Assinatura Digital * (Use o mouse ou tela touch)</label>
+            <div class="relative w-full max-w-lg border border-line rounded-lg overflow-hidden bg-paper">
+              <canvas id="signature-pad" class="w-full h-40 bg-surface block cursor-crosshair"></canvas>
+              <button type="button" id="btn-limpar-assinatura" class="absolute bottom-2 right-2 bg-ink/10 hover:bg-ink/20 text-ink text-xs font-medium px-2.5 py-1 rounded transition">
+                Limpar Tela
+              </button>
+            </div>
+          </div>
+
+          <div class="pt-4 border-t border-line flex justify-end">
+            <button type="submit" class="bg-primary text-surface font-semibold px-6 py-3 rounded-lg shadow-sm hover:bg-primarydark transition flex items-center space-x-2">
+              <span>💾</span> <span>Confirmar Entrega e Emitir Protocolo</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div id="tab-livros" class="tab-content hidden space-y-6">
+        <div class="flex items-center justify-between border-b border-line pb-4">
+          <div>
+            <h2 class="font-display font-bold text-2xl text-primary">Estoque de Livros</h2>
+            <p class="text-sm text-ink/70">Cadastre os títulos e mantenha a quantidade em estoque atualizada.</p>
+          </div>
+          <button onclick="abrirModalLivro()" class="bg-primary text-surface text-sm font-semibold px-4 py-2 rounded-lg shadow-sm hover:bg-primarydark transition">
+            + Cadastrar Livro
+          </button>
+        </div>
+
+        <div class="bg-surface border border-line rounded-xl overflow-hidden shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-paper border-b border-line text-xs font-bold uppercase text-ink/70">
+                  <th class="p-4">Título</th>
+                  <th class="p-4">Disciplina</th>
+                  <th class="p-4">Série/Ano</th>
+                  <th class="p-4 text-center">Estoque</th>
+                  <th class="p-4 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="livros-table-body" class="divide-y divide-line"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-alunos" class="tab-content hidden space-y-6">
+        <div class="flex items-center justify-between border-b border-line pb-4">
+          <div>
+            <h2 class="font-display font-bold text-2xl text-primary">Cadastro de Alunos</h2>
+            <p class="text-sm text-ink/70">Gerencie a listagem de estudantes elegíveis ao recebimento.</p>
+          </div>
+          <button onclick="abrirModalAluno()" class="bg-primary text-surface text-sm font-semibold px-4 py-2 rounded-lg shadow-sm hover:bg-primarydark transition">
+            + Cadastrar Aluno
+          </button>
+        </div>
+
+        <div class="bg-surface border border-line rounded-xl overflow-hidden shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-paper border-b border-line text-xs font-bold uppercase text-ink/70">
+                  <th class="p-4">Nome do Aluno</th>
+                  <th class="p-4">Matrícula</th>
+                  <th class="p-4">Série / Turma</th>
+                  <th class="p-4 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="alunos-table-body" class="divide-y divide-line"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-historico" class="tab-content hidden space-y-6">
+        <div class="border-b border-line pb-4">
+          <h2 class="font-display font-bold text-2xl text-primary">Histórico de Movimentações</h2>
+          <p class="text-sm text-ink/70">Relação completa de protocolos emitidos e estoque baixado.</p>
+        </div>
+
+        <div class="bg-surface border border-line rounded-xl overflow-hidden shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-paper border-b border-line text-xs font-bold uppercase text-ink/70">
+                  <th class="p-4">Código Protocolo</th>
+                  <th class="p-4">Data/Hora</th>
+                  <th class="p-4">Aluno</th>
+                  <th class="p-4">Livros Entregues</th>
+                  <th class="p-4">Responsável</th>
+                  <th class="p-4 text-center">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="historico-table-body" class="divide-y divide-line"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <div id="modal-livro" class="no-print hidden fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="bg-surface border border-line rounded-xl max-w-md w-full shadow-xl overflow-hidden">
+      <div class="bg-paper px-6 py-4 border-b border-line flex justify-between items-center">
+        <h3 id="modal-livro-titulo" class="font-display font-bold text-lg text-primary">Cadastrar Novo Livro</h3>
+        <button onclick="fecharModalLivro()" class="text-ink/40 hover:text-ink text-xl font-bold">&times;</button>
+      </div>
+      <form id="form-livro-modal" class="p-6 space-y-4">
+        <input type="hidden" id="livro-id" />
+        <div>
+          <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Título do Livro *</label>
+          <input type="text" id="livro-titulo" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary" required />
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Autor</label>
+            <input type="text" id="livro-autor" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Editora</label>
+            <input type="text" id="livro-editora" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Disciplina</label>
+            <input type="text" id="livro-disciplina" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Série / Ano</label>
+            <input type="text" id="livro-serie" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">ISBN</label>
+            <input type="text" id="livro-isbn" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Qtd em Estoque *</label>
+            <input type="number" id="livro-estoque" min="0" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" required />
+          </div>
+        </div>
+        <div class="pt-4 border-t border-line flex justify-end space-x-2">
+          <button type="button" onclick="fecharModalLivro()" class="px-4 py-2 rounded-lg text-sm font-medium bg-line/50 hover:bg-line transition">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-sm font-medium bg-primary text-surface hover:bg-primarydark transition">Salvar Livro</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-aluno" class="no-print hidden fixed inset-0 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+    <div class="bg-surface border border-line rounded-xl max-w-md w-full shadow-xl overflow-hidden">
+      <div class="bg-paper px-6 py-4 border-b border-line flex justify-between items-center">
+        <h3 id="modal-aluno-titulo" class="font-display font-bold text-lg text-primary">Cadastrar Novo Aluno</h3>
+        <button onclick="fecharModalAluno()" class="text-ink/40 hover:text-ink text-xl font-bold">&times;</button>
+      </div>
+      <form id="form-aluno-modal" class="p-6 space-y-4">
+        <input type="hidden" id="aluno-id" />
+        <div>
+          <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Nome Completo do Aluno *</label>
+          <input type="text" id="aluno-nome" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" required />
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Matrícula Escolar</label>
+          <input type="text" id="aluno-matricula" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Série / Ano</label>
+            <input type="text" id="aluno-serie" placeholder="Ex: 4º ano" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1 text-ink/70">Turma</label>
+            <input type="text" id="aluno-turma" placeholder="Ex: A" class="w-full bg-paper border border-line rounded-lg px-3 py-2 text-sm focus:outline-none" />
+          </div>
+        </div>
+        <div class="pt-4 border-t border-line flex justify-end space-x-2">
+          <button type="button" onclick="fecharModalAluno()" class="px-4 py-2 rounded-lg text-sm font-medium bg-line/50 hover:bg-line transition">Cancelar</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-sm font-medium bg-primary text-surface hover:bg-primarydark transition">Salvar Aluno</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-protocolo" class="fixed inset-0 bg-ink/60 backdrop-blur-xs hidden flex items-center justify-center p-4 sm:p-6 overflow-y-auto z-50">
+    <div class="bg-surface rounded-xl max-w-2xl w-full shadow-2xl my-auto overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="no-print bg-paper px-6 py-4 border-b border-line flex justify-between items-center flex-shrink-0">
+        <h3 class="font-display font-bold text-lg text-primary">Protocolo de Entrega Emitido</h3>
+        <div class="flex items-center space-x-2">
+          <button id="btn-imprimir" class="bg-gold text-surface text-xs font-bold px-3 py-1.5 rounded hover:bg-amber-700 transition">🖨️ Imprimir Recibo</button>
+          <button id="btn-nova-entrega" class="bg-primary text-surface text-xs font-bold px-3 py-1.5 rounded hover:bg-primarydark transition hidden">Nova Entrega</button>
+          <button id="btn-fechar-modal" class="text-ink/40 hover:text-ink text-xl font-bold ml-2">&times;</button>
+        </div>
+      </div>
+      
+      <div id="protocolo-print-content" class="p-6 overflow-y-auto bg-white flex-1 font-mono text-xs text-black"></div>
+    </div>
+  </div>
+
+  <script>
+    let listaLivros = [];
+    let listaAlunos = [];
+    let cestaLivros = []; 
+    
+    let isDrawing = false;
+    let lastX = 0;
+    let lastY = 0;
+    let canvasContext = null;
+    let signaturePad = null; 
+
+    // Inicialização da assinatura nativa estável
+    function initSignaturePad() {
+      const canvas = document.getElementById('signature-pad');
+      if (!canvas) return;
+
+      canvasContext = canvas.getContext('2d');
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+      
+      canvasContext.strokeStyle = '#1F2A24';
+      canvasContext.lineWidth = 2.5;
+      canvasContext.lineJoin = 'round';
+      canvasContext.lineCap = 'round';
+
+      canvas.addEventListener('mousedown', (e) => {
+        isDrawing = true;
+        [lastX, lastY] = [e.offsetX, e.offsetY];
+      });
+
+      canvas.addEventListener('mousemove', (e) => {
+        if (!isDrawing) return;
+        canvasContext.beginPath();
+        canvasContext.moveTo(lastX, lastY);
+        canvasContext.lineTo(e.offsetX, e.offsetY);
+        canvasContext.stroke();
+        [lastX, lastY] = [e.offsetX, e.offsetY];
+      });
+
+      canvas.addEventListener('mouseup', () => isDrawing = false);
+      canvas.addEventListener('mouseout', () => isDrawing = false);
+
+      canvas.addEventListener('touchstart', (e) => {
+        isDrawing = true;
+        const rect = canvas.getBoundingClientRect();
+        lastX = e.touches[0].clientX - rect.left;
+        lastY = e.touches[0].clientY - rect.top;
+      });
+
+      canvas.addEventListener('touchmove', (e) => {
+        if (!isDrawing) return;
+        e.preventDefault(); 
+        const rect = canvas.getBoundingClientRect();
+        const x = e.touches[0].clientX - rect.left;
+        const y = e.touches[0].clientY - rect.top;
+        
+        canvasContext.beginPath();
+        canvasContext.moveTo(lastX, lastY);
+        canvasContext.lineTo(x, y);
+        canvasContext.stroke();
+        [lastX, lastY] = [x, y];
+      });
+
+      canvas.addEventListener('touchend', () => isDrawing = false);
+
+      signaturePad = {
+        clear: () => {
+          canvasContext.clearRect(0, 0, canvas.width, canvas.height);
+        },
+        isEmpty: () => {
+          const buffer = new Uint32Array(canvasContext.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
+          return !buffer.some(color => color !== 0);
+        },
+        toDataURL: () => {
+          return canvas.toDataURL(); 
+        }
+      };
+
+      document.getElementById('btn-limpar-assinatura').addEventListener('click', () => signaturePad.clear());
+    }
+
+    function showTab(tabId) {
+      document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+      document.getElementById(`tab-${tabId}`).classList.remove('hidden');
+      
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.remove('bg-primary', 'text-surface', 'shadow-sm', 'font-semibold');
+        btn.classList.add('text-ink', 'hover:bg-line/40');
+      });
+      
+      const targetBtn = document.getElementById(`btn-tab-${tabId}`);
+      targetBtn.classList.remove('text-ink', 'hover:bg-line/40');
+      targetBtn.classList.add('bg-primary', 'text-surface', 'shadow-sm', 'font-semibold');
+      
+      if (tabId === 'entrega' && canvasContext) {
+        const canvas = document.getElementById('signature-pad');
+        canvas.width = canvas.offsetWidth;
+        canvas.height = canvas.offsetHeight;
+        signaturePad.clear();
+      }
+    }
+
+    function mostrarErro(msg) {
+      const banner = document.getElementById('error-banner');
+      const messageEl = document.getElementById('error-message');
+      if (msg) {
+        messageEl.innerText = msg;
+        banner.classList.remove('hidden');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+
+    async function carregarLivros() {
+      const res = await fetch('/api/livros');
+      if (!res.ok) throw new Error(await res.text());
+      listaLivros = await res.json();
+      renderLivros();
+      atualizarSelectLivros();
+    }
+
+    async function carregarAlunos() {
+      const res = await fetch('/api/alunos');
+      if (!res.ok) throw new Error(await res.text());
+      listaAlunos = await res.json();
+      renderAlunos();
+      atualizarSelectAlunos();
+    }
+
+    async function carregarHistorico() {
+      const res = await fetch('/api/entregas');
+      if (!res.ok) throw new Error(await res.text());
+      const historico = await res.json();
+      renderHistorico(historico);
+    }
+
+    function renderLivros() {
+      const tbody = document.getElementById('livros-table-body');
+      tbody.innerHTML = listaLivros.length === 0 
+        ? `<tr><td colspan="5" class="p-8 text-center text-ink/40 italic">Nenhum livro didático cadastrado.</td></tr>`
+        : listaLivros.map(l => `
+          <tr class="hover:bg-paper/30">
+            <td class="p-4 font-semibold">${escapeHtml(l.titulo)}<span class="block text-xs font-normal text-ink/50">${escapeHtml(l.autor || 'Sem autor')} · ${escapeHtml(l.editora || 'Sem editora')}</span></td>
+            <td class="p-4 text-ink/80">${escapeHtml(l.disciplina || '—')}</td>
+            <td class="p-4 font-mono text-xs">${escapeHtml(l.serie_ano || '—')}</td>
+            <td class="p-4 text-center font-bold ${l.quantidade_estoque <= 3 ? 'text-danger' : 'text-primary'}">${l.quantidade_estoque} un</td>
+            <td class="p-4 text-center space-x-1 whitespace-nowrap">
+              <button onclick="abrirModalLivro('${l.id}')" class="text-xs bg-paper border border-line hover:bg-line px-2 py-1 rounded transition">Editar</button>
+              <button onclick="deletarLivro('${l.id}')" class="text-xs bg-danger/10 hover:bg-danger text-danger hover:text-surface px-2 py-1 rounded transition">Excluir</button>
+            </td>
+          </tr>
+        `).join('');
+    }
+
+    function renderAlunos() {
+      const tbody = document.getElementById('alunos-table-body');
+      tbody.innerHTML = listaAlunos.length === 0
+        ? `<tr><td colspan="4" class="p-8 text-center text-ink/40 italic">Nenhum aluno matriculado no sistema.</td></tr>`
+        : listaAlunos.map(a => `
+          <tr class="hover:bg-paper/30">
+            <td class="p-4 font-semibold">${escapeHtml(a.nome)}</td>
+            <td class="p-4 font-mono text-xs text-ink/70">${escapeHtml(a.matricula || '—')}</td>
+            <td class="p-4">${escapeHtml(a.serie_ano || '—')} - Turma ${escapeHtml(a.turma || '—')}</td>
+            <td class="p-4 text-center space-x-1 whitespace-nowrap">
+              <button onclick="abrirModalAluno('${a.id}')" class="text-xs bg-paper border border-line hover:bg-line px-2 py-1 rounded transition">Editar</button>
+              <button onclick="deletarAluno('${a.id}')" class="text-xs bg-danger/10 hover:bg-danger text-danger hover:text-surface px-2 py-1 rounded transition">Excluir</button>
+            </td>
+          </tr>
+        `).join('');
+    }
+
+    function renderHistorico(historico) {
+      const tbody = document.getElementById('historico-table-body');
+      tbody.innerHTML = historico.length === 0
+        ? `<tr><td colspan="6" class="p-8 text-center text-ink/40 italic">Nenhum protocolo de entrega realizado até o momento.</td></tr>`
+        : historico.map(h => {
+            const livrosTxt = h.entrega_itens?.map(i => `${i.livros?.titulo || 'Desconhecido'} (${i.quantidade}x)`).join(', ') || '—';
+            return `
+              <tr class="hover:bg-paper/30 text-xs">
+                <td class="p-4 font-mono font-bold text-primary">${escapeHtml(h.protocolo)}</td>
+                <td class="p-4 text-ink/70">${formatarData(h.data_entrega)}</td>
+                <td class="p-4 font-semibold">${escapeHtml(h.alunos?.nome || 'Excluído')}</td>
+                <td class="p-4 max-w-xs truncate" title="${escapeHtml(livrosTxt)}">${escapeHtml(livrosTxt)}</td>
+                <td class="p-4 text-ink/70">${escapeHtml(h.responsavel_entrega)}</td>
+                <td class="p-4 text-center">
+                  <button onclick="reabrirProtocolo('${h.id}')" class="bg-primary/10 hover:bg-primary text-primary hover:text-surface text-xs font-medium px-3 py-1 rounded transition">📄 Abrir Recibo</button>
+                </td>
+              </tr>
+            `;
+          }).join('');
+    }
+
+    function atualizarSelectLivros() {
+      const select = document.getElementById('entrega-livro-select');
+      select.innerHTML = '<option value="">-- Selecione um livro para adicionar --</option>' + 
+        listaLivros.map(l => `<option value="${l.id}" ${l.quantidade_estoque <= 0 ? 'disabled' : ''}>${escapeHtml(l.titulo)} (${escapeHtml(l.serie_ano)}) — Estoque: ${l.quantidade_estoque} un</option>`).join('');
+    }
+
+    function atualizarSelectAlunos() {
+      const select = document.getElementById('entrega-aluno');
+      select.innerHTML = '<option value="">-- Escolha ou digite o nome --</option>' +
+        listaAlunos.map(a => `<option value="${a.id}">${escapeHtml(a.nome)} (${escapeHtml(a.serie_ano)} - ${escapeHtml(a.turma)})</option>`).join('');
+    }
+
+    function adicionarLivroNaCesta() {
+      const select = document.getElementById('entrega-livro-select');
+      const livroId = select.value;
+      if (!livroId) return;
+
+      const livroOriginal = listaLivros.find(l => l.id === livroId);
+      if (!livroOriginal) return;
+
+      const jaExiste = cestaLivros.find(i => i.livro_id === livroId);
+      if (jaExiste) {
+        if (jaExiste.quantidade + 1 > livroOriginal.quantidade_estoque) {
+          alert('Quantidade solicitada excede o limite disponível em estoque!');
+          return;
+        }
+        jaExiste.quantidade++;
+      } else {
+        cestaLivros.push({
+          livro_id: livroId,
+          quantidade: 1,
+          titulo: livroOriginal.titulo,
+          serie_ano: livroOriginal.serie_ano
+        });
+      }
+      
+      select.value = '';
+      renderCesta();
+    }
+
+    function removerItemCesta(livroId) {
+      cestaLivros = cestaLivros.filter(i => i.livro_id !== livroId);
+      renderCesta();
+    }
+
+    function alterarQtdCesta(livroId, novaQtd) {
+      const item = cestaLivros.find(i => i.livro_id === livroId);
+      const livroOriginal = listaLivros.find(l => l.id === livroId);
+      if (!item || !livroOriginal) return;
+
+      const qtd = parseInt(novaQtd);
+      if (isNaN(qtd) || qtd <= 0) {
+        removerItemCesta(livroId);
+        return;
+      }
+
+      if (qtd > livroOriginal.quantidade_estoque) {
+        alert('Estoque insuficiente para esta quantidade!');
+        renderCesta();
+        return;
+      }
+      item.quantidade = qtd;
+    }
+
+    function renderCesta() {
+      const tbody = document.getElementById('cesta-itens-body');
+      if (cestaLivros.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" class="p-4 text-center text-ink/40 text-xs italic">Nenhum livro adicionado à cesta ainda.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = cestaLivros.map(i => `
+        <tr class="border-b border-line bg-surface">
+          <td class="p-3 font-medium">${escapeHtml(i.titulo)} <span class="text-xs text-ink/50 block">${escapeHtml(i.serie_ano || '')}</span></td>
+          <td class="p-3 text-center">
+            <input type="number" min="1" value="${i.quantidade}" onchange="alterarQtdCesta('${i.livro_id}', this.value)" class="w-16 bg-paper border border-line text-center py-1 rounded text-xs" />
+          </td>
+          <td class="p-3 text-center">
+            <button type="button" onclick="removerItemCesta('${i.livro_id}')" class="text-danger font-bold text-lg hover:scale-110 transition">&times;</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    document.getElementById('form-entrega').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      mostrarErro(null);
+
+      if (cestaLivros.length === 0) {
+        alert('Adicione ao menos um livro didático na cesta antes de fechar o pedido.');
+        return;
+      }
+
+      if (signaturePad.isEmpty()) {
+        alert('Colete a assinatura digital antes de registrar.');
+        return;
+      }
+
+      const payload = {
+        aluno_id: document.getElementById('entrega-aluno').value,
+        responsavel_entrega: document.getElementById('entrega-responsavel').value,
+        assinatura: signaturePad.toDataURL(),
+        itens: cestaLivros.map(i => ({ livro_id: i.livro_id, quantidade: i.quantidade }))
+      };
+
+      try {
+        const res = await fetch('/api/entregas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) throw new Error(await res.text());
+        const entregaGravada = await res.json();
+        
+        cestaLivros = [];
+        renderCesta();
+        document.getElementById('form-entrega').reset();
+        signaturePad.clear();
+
+        await Promise.all([carregarLivros(), carregarHistorico()]);
+        exibirReciboEmTela(entregaGravada, true);
+
+      } catch (err) {
+        const parsed = JSON.parse(err.message || '{}');
+        mostrarErro(parsed.erro || err.message);
+      }
+    });
+
+    function abrirModalLivro(id = null) {
+      mostrarErro(null);
+      const form = document.getElementById('form-livro-modal');
+      form.reset();
+      
+      if (id) {
+        document.getElementById('modal-livro-titulo').innerText = 'Editar Livro Didático';
+        const l = listaLivros.find(item => item.id === id);
+        if (l) {
+          document.getElementById('livro-id').value = l.id;
+          document.getElementById('livro-titulo').value = l.titulo;
+          document.getElementById('livro-autor').value = l.autor || '';
+          document.getElementById('livro-editora').value = l.editora || '';
+          document.getElementById('livro-disciplina').value = l.disciplina || '';
+          document.getElementById('livro-serie').value = l.serie_ano || '';
+          document.getElementById('livro-isbn').value = l.isbn || '';
+          document.getElementById('livro-estoque').value = l.quantidade_estoque;
+        }
+      } else {
+        document.getElementById('modal-livro-titulo').innerText = 'Cadastrar Novo Livro';
+        document.getElementById('livro-id').value = '';
+      }
+      document.getElementById('modal-livro').classList.remove('hidden');
+    }
+
+    function fecharModalLivro() { document.getElementById('modal-livro').classList.add('hidden'); }
+
+    document.getElementById('form-livro-modal').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('livro-id').value;
+      const payload = {
+        titulo: document.getElementById('livro-titulo').value,
+        autor: document.getElementById('livro-autor').value,
+        editora: document.getElementById('livro-editora').value,
+        disciplina: document.getElementById('livro-disciplina').value,
+        serie_ano: document.getElementById('livro-serie').value,
+        isbn: document.getElementById('livro-isbn').value,
+        quantidade_estoque: parseInt(document.getElementById('livro-estoque').value)
+      };
+
+      try {
+        const url = id ? `/api/livros/${id}` : '/api/livros';
+        const method = id ? 'PUT' : 'POST';
+        const res = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        if (!res.ok) throw new Error(await res.text());
+        
+        fecharModalLivro();
+        await carregarLivros();
+      } catch (err) { alert(err.message); }
+    });
+
+    async function deletarLivro(id) {
+      if (!confirm('Deseja realmente remover permanentemente este livro do estoque?')) return;
+      try {
+        const res = await fetch(`/api/livros/${id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error(await res.text());
+        await carregarLivros();
+      } catch (err) { alert(err.message); }
+    }
+
+    function abrirModalAluno(id = null) {
+      mostrarErro(null);
+      const form = document.getElementById('form-aluno-modal');
+      form.reset();
+
+      if (id) {
+        document.getElementById('modal-aluno-titulo').innerText = 'Editar Registro de Aluno';
+        const a = listaAlunos.find(item => item.id === id);
+        if (a) {
+          document.getElementById('aluno-id').value = a.id;
+          document.getElementById('aluno-nome').value = a.nome;
+          document.getElementById('aluno-matricula').value = a.matricula || '';
+          document.getElementById('aluno-serie').value = a.serie_ano || '';
+          document.getElementById('aluno-turma').value = a.turma || '';
+        }
+      } else {
+        document.getElementById('modal-aluno-titulo').innerText = 'Cadastrar Novo Aluno';
+        document.getElementById('aluno-id').value = '';
+      }
+      document.getElementById('modal-aluno').classList.remove('hidden');
+    }
+
+    function fecharModalAluno() { document.getElementById('modal-aluno').classList.add('hidden'); }
+
+    document.getElementById('form-aluno-modal').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('aluno-id').value;
+      const payload = {
+        nome: document.getElementById('aluno-nome').value,
+        matricula: document.getElementById('aluno-matricula').value,
+        serie_ano: document.getElementById('aluno-serie').value,
+        turma: document.getElementById('aluno-turma').value
+      };
+
+      try {
+        const url = id ? `/api/alunos/${id}` : '/api/alunos';
+        const method = id ? 'PUT' : 'POST';
+        const res = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        if (!res.ok) throw new Error(await res.text());
+        
+        fecharModalAluno();
+        await carregarAlunos();
+      } catch (err) { alert(err.message); }
+    });
+
+    async function deletarAluno(id) {
+      if (!confirm('Deseja realmente remover o cadastro deste aluno do banco?')) return;
+      try {
+        const res = await fetch(`/api/alunos/${id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error(await res.text());
+        await carregarAlunos();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function reabrirProtocolo(entregaId) {
+      try {
+        const res = await fetch(`/api/entregas`);
+        const lista = await res.json();
+        const entrega = lista.find(h => h.id === entregaId);
+        if (!entrega) throw new Error('Protocolo não localizado no banco.');
+        exibirReciboEmTela(entrega, false);
+      } catch (e) { alert(e.message); }
+    }
+
+    // Função que gera as vias encurtadas (52 caracteres) para evitar quebra de folha
+    function buildViaProtocolo(entrega, nomeVia) {
+      const itensHtml = entrega.entrega_itens?.map(i => `
+        - ${i.livros?.titulo || 'Material'} (${i.livros?.serie_ano || 'Geral'})
+          Quantidade entregue: ${i.quantidade} un
+      `).join('') || '  Nenhum material listado.';
+
+      return `
+----------------------------------------------------
+       COMPROVANTE DE RECEBIMENTO DE MATERIAL
+                 (${nomeVia.toUpperCase()})
+----------------------------------------------------
+PROTOCOLO DA ENTREGA: ${entrega.protocolo}
+DATA DA EMISSÃO:      ${formatarData(entrega.data_entrega)}
+----------------------------------------------------
+ALUNO BENEFICIÁRIO:   ${entrega.alunos?.nome || 'Excluído'}
+MATRÍCULA ESCOLAR:    ${entrega.alunos?.matricula || '—'}
+SÉRIE / TURMA:        ${entrega.alunos?.serie_ano || '—'} - Turma ${entrega.alunos?.turma || '—'}
+----------------------------------------------------
+RELAÇÃO DE MATERIAIS ENTREGUES:
+${itensHtml}
+----------------------------------------------------
+RESPONSÁVEL PELO LANÇAMENTO: ${entrega.responsavel_entrega}
+
+Declaro ter recebido em perfeitas condições os livros didáticos
+listados acima, assumindo o compromisso de zelar pelos mesmos.
+
+ASSINATURA DO RECEBEDOR:
+<div class="mt-1 border border-black/30 p-1 inline-block bg-white">
+  <img src="${entrega.assinatura}" style="height:42px; max-width:260px; filter: contrast(150%);" alt="Assinatura Digital" />
+</div>
+----------------------------------------------------`;
+    }
+
+    function exibirReciboEmTela(entrega, mostrarBotaoNovaEntrega = false) {
+      const container = document.getElementById('protocolo-print-content');
+      container.innerHTML = `
+        <div class="space-y-8 whitespace-pre-wrap font-mono">
+          <div>${buildViaProtocolo(entrega, 'Via da Escola')}</div>
+          <div class="border-t border-dashed border-black pt-6 my-6 text-center text-gray-400 no-print uppercase tracking-widest">— CORTE AQUI NA LINHA PONTILHADA —</div>
+          <div>${buildViaProtocolo(entrega, 'Via do Responsável')}</div>
+        </div>
+      `;
+
+      document.getElementById('btn-nova-entrega').classList.toggle('hidden', !mostrarBotaoNovaEntrega);
+      document.getElementById('modal-protocolo').classList.remove('hidden');
+      document.body.classList.add('modal-open');
+    }
+
+    document.getElementById('btn-fechar-modal').addEventListener('click', () => {
+      document.getElementById('modal-protocolo').classList.add('hidden');
+      document.body.classList.remove('modal-open');
+    });
+    document.getElementById('btn-imprimir').addEventListener('click', () => window.print());
+    document.getElementById('btn-nova-entrega').addEventListener('click', () => {
+      document.getElementById('modal-protocolo').classList.add('hidden');
+      document.body.classList.remove('modal-open');
+      showTab('entrega');
+    });
+
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>\"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[m]));
+    }
+
+    function formatarData(iso) {
+      if (!iso) return '—';
+      return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    }
+
+    (async function init() {
+      initSignaturePad();
+      try {
+        await Promise.all([carregarLivros(), carregarAlunos(), carregarHistorico()]);
+      } catch (e) {
+        mostrarErro('Não foi possível conectar à API: ' + e.message);
+      }
+    })();
+  </script>
+</body>
+</html>
